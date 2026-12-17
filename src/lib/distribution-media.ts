@@ -36,3 +36,22 @@ export async function fetchPropertyDistributionMedia(propertyId: string): Promis
 /** Supabase errors are plain objects; pull the readable text out of any error. */
 export const errorText = (cause: unknown, fallback: string) =>
   cause && typeof cause === "object" && "message" in cause && String(cause.message) ? String(cause.message) : fallback;
+
+/** The distribution map with this property's house marked on it (one per property). */
+export type LocationMark = { id: string; image_data: string; created_at: string };
+
+export async function fetchPropertyLocationMark(propertyId: string): Promise<LocationMark | null> {
+  const { data, error } = await createClient().rpc("get_property_location_mark", { p_property_id: propertyId });
+  if (error) throw error;
+  return ((data ?? []) as LocationMark[])[0] ?? null;
+}
+
+export async function savePropertyLocationMark(propertyId: string, imageData: string) {
+  const { error } = await createClient().rpc("save_property_location_mark", { p_property_id: propertyId, p_image_data: imageData });
+  if (error) throw error;
+}
+
+export async function deletePropertyLocationMark(propertyId: string) {
+  const { error } = await createClient().rpc("delete_property_location_mark", { p_property_id: propertyId });
+  if (error) throw error;
+}

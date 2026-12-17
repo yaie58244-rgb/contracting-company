@@ -48,7 +48,7 @@ function useZoom() {
 const zoomButton = "grid h-10 w-10 place-items-center rounded-full bg-white/15 text-white hover:bg-white/25 disabled:opacity-30";
 
 /** Full-screen photo viewer with zoom; when onSaveEdit is given it can open the drawing editor. */
-export function ImageViewer({ images, index, onIndex, onClose, onSaveEdit, editLabel = "رسم وتعليم على الصورة" }: { images: ViewerImage[]; index: number; onIndex: (index: number) => void; onClose: () => void; onSaveEdit?: (dataUrl: string) => Promise<void>; editLabel?: string }) {
+export function ImageViewer({ images, index, onIndex, onClose, onSaveEdit, editLabel = "رسم وتعليم على الصورة", saveLabel }: { images: ViewerImage[]; index: number; onIndex: (index: number) => void; onClose: () => void; onSaveEdit?: (dataUrl: string) => Promise<void>; editLabel?: string; saveLabel?: string }) {
   const box = useRef<HTMLDivElement | null>(null);
   const drag = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
   const { zoom, pan, setPan, reset, zoomAt, onWheel, step } = useZoom();
@@ -68,7 +68,7 @@ export function ImageViewer({ images, index, onIndex, onClose, onSaveEdit, editL
   }, [editing, index, images.length, onClose, onIndex]);
 
   if (!image || typeof document === "undefined") return null;
-  if (editing) return <ImageAnnotator src={image.src} name={image.label ?? "صورة"} onCancel={() => setEditing(false)} onSave={onSaveEdit ? async dataUrl => { await onSaveEdit(dataUrl); setEditing(false); } : undefined}/>;
+  if (editing) return <ImageAnnotator src={image.src} name={image.label ?? "صورة"} saveLabel={saveLabel} onCancel={() => setEditing(false)} onSave={onSaveEdit ? async dataUrl => { await onSaveEdit(dataUrl); setEditing(false); } : undefined}/>;
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (zoom === 1 || event.button !== 0) return;
@@ -148,7 +148,7 @@ function drawShape(ctx: CanvasRenderingContext2D, shape: Shape) {
 }
 
 /** Draw arrows, circles, boxes or free lines on a copy of the photo; the original stays untouched. */
-export function ImageAnnotator({ src, name = "صورة", onCancel, onSave }: { src: string; name?: string; onCancel: () => void; onSave?: (dataUrl: string) => Promise<void> }) {
+export function ImageAnnotator({ src, name = "صورة", saveLabel = "حفظ كصورة جديدة", onCancel, onSave }: { src: string; name?: string; saveLabel?: string; onCancel: () => void; onSave?: (dataUrl: string) => Promise<void> }) {
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const box = useRef<HTMLDivElement | null>(null);
   const [picture, setPicture] = useState<HTMLImageElement | null>(null);
@@ -270,7 +270,7 @@ export function ImageAnnotator({ src, name = "صورة", onCancel, onSave }: { s
       <div className="mr-auto flex gap-2">
         <button type="button" onClick={onCancel} className="h-10 rounded-xl px-4 text-[13px] font-bold text-white/80 hover:bg-white/10">إلغاء</button>
         <button type="button" onClick={download} disabled={!picture} className="flex h-10 items-center gap-2 rounded-xl bg-white/15 px-5 text-[13px] font-bold text-white hover:bg-white/25 disabled:opacity-40"><Download size={15}/>تنزيل الصورة</button>
-        {onSave && <button type="button" onClick={() => void save()} disabled={saving || !picture || !shapes.length} className="flex h-10 items-center gap-2 rounded-xl bg-teal-500 px-5 text-[13px] font-bold text-white disabled:opacity-40">{saving ? <LoaderCircle size={15} className="animate-spin"/> : <Save size={15}/>}حفظ كصورة جديدة</button>}
+        {onSave && <button type="button" onClick={() => void save()} disabled={saving || !picture || !shapes.length} className="flex h-10 items-center gap-2 rounded-xl bg-teal-500 px-5 text-[13px] font-bold text-white disabled:opacity-40">{saving ? <LoaderCircle size={15} className="animate-spin"/> : <Save size={15}/>}{saveLabel}</button>}
       </div>
     </div>
   </div>, document.body);

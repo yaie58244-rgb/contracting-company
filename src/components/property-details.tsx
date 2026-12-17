@@ -10,7 +10,7 @@ import { sectorsOf, useAreaSectors } from "@/lib/area-sectors";
 import { fetchCompanyProfile, type CompanyProfile } from "@/lib/company-profile-data";
 import { dialable } from "@/lib/phone-format";
 import { ImageViewer, type ViewerImage } from "@/components/image-viewer";
-import { distributionKindLabel, fetchPropertyDistributionMedia, type DistributionMedia } from "@/lib/distribution-media";
+import { deletePropertyLocationMark, distributionKindLabel, fetchPropertyDistributionMedia, fetchPropertyLocationMark, savePropertyLocationMark, type DistributionMedia, type LocationMark } from "@/lib/distribution-media";
 import { digits } from "@/lib/utils";
 
 // Built-in values, used until the admin codes these fields in Settings.
@@ -73,6 +73,8 @@ export function PropertyDetails({ property, favorite, remote, navigationIds = [p
   const [allComments, setAllComments] = useState(false);
   const [viewer, setViewer] = useState<number | null>(null);
   const [distributionMedia, setDistributionMedia] = useState<DistributionMedia[]>([]);
+  const [mark, setMark] = useState<LocationMark | null>(null);
+  const [markBusy, setMarkBusy] = useState(false);
   const [company, setCompany] = useState<CompanyProfile | null>(null);
 
   const loadFile = useCallback(async () => {
@@ -104,10 +106,11 @@ export function PropertyDetails({ property, favorite, remote, navigationIds = [p
   useEffect(() => {
     if (!remote) return;
     let active = true;
-    void Promise.allSettled([fetchCompanyProfile(), fetchPropertyDistributionMedia(property.id)]).then(([profile, shared]) => {
+    void Promise.allSettled([fetchCompanyProfile(), fetchPropertyDistributionMedia(property.id), fetchPropertyLocationMark(property.id)]).then(([profile, shared, saved]) => {
       if (!active) return;
       if (profile.status === "fulfilled") setCompany(profile.value);
       setDistributionMedia(shared.status === "fulfilled" ? shared.value : []);
+      setMark(saved.status === "fulfilled" ? saved.value : null);
     });
     return () => { active = false; };
   }, [remote, property.id]);
@@ -157,7 +160,25 @@ export function PropertyDetails({ property, favorite, remote, navigationIds = [p
     finally { setPostingComment(false); }
   };
 
-  const gallery: ViewerImage[] = distributionMedia.map(item => ({ src: item.image_data, label: `${distributionKindLabel[item.kind]} التوزيعة ${item.street}${item.sector ? ` · ${item.sector}` : ""}` }));
+  // The house marked on the map comes first, then the distribution's own photos and maps.
+  const gallery: ViewerImage[] = [
+    ...(mark ? [{ src: mark.image_data, label: `موقع العقار ${property.code}` }] : []),
+    ...distributionMedia.map(item => ({ src: item.image_data, label: `${distributionKindLabel[item.kind]} التوزيعة ${item.street}${item.sector ? ` · ${item.sector}` : ""}` })),
+  ];
+  const offset = mark ? 1 : 0;
+  // Saving a drawing puts it on this property only, replacing its earlier mark.
+  const saveMark = remote ? async (dataUrl: string) => {
+    await savePropertyLocationMark(property.id, dataUrl);
+    setMark(await fetchPropertyLocationMark(property.id));
+    setViewer(0);
+  } : undefined;
+  const removeMark = async () => {
+    if (!window.confirm("مسح علامة موقع العقار من الملف؟ خريطة التوزيعة نفسها مش هتتمسح.")) return;
+    setMarkBusy(true); setError("");
+    try { await deletePropertyLocationMark(property.id); setMark(null); setViewer(null); }
+    catch (cause) { setError(cause && typeof cause === "object" && "message" in cause ? `تعذر المسح: ${String(cause.message)}` : "تعذر المسح."); }
+    finally { setMarkBusy(false); }
+  };
 
   const navigationIndex = Math.max(0, navigationIds.indexOf(property.id));
   const enteredBy = fileSource?.id === property.id ? fileSource.enteredBy : "";
@@ -244,8 +265,13 @@ export function PropertyDetails({ property, favorite, remote, navigationIds = [p
         <section className="flex min-w-0 flex-col self-start rounded-xl border border-slate-300 dark:border-slate-700">
           <div className="flex items-center justify-between gap-2 border-b border-slate-300 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-900/60"><div className="flex min-w-0 items-center gap-2 text-sm font-black"><ImageIcon size={16} className="shrink-0 text-teal-600"/><span className="truncate">صور وخرائط التوزيعة {property.street}</span></div><span className="shrink-0 text-xs text-slate-400">{distributionMedia.length.toLocaleString("ar-KW")}</span></div>
           <div className="p-2.5">
-            {distributionMedia.length ? <div className="grid grid-cols-2 gap-2">{distributionMedia.map((item, index) => <button key={item.id} type="button" onClick={() => setViewer(index)} aria-label={`تكبير ${distributionKindLabel[item.kind]} التوزيعة`} className="group relative aspect-square overflow-hidden rounded-lg border border-slate-300 bg-slate-100 dark:border-slate-700 dark:bg-slate-900"><img src={item.image_data} alt={`${distributionKindLabel[item.kind]} التوزيعة ${item.street}`} className="h-full w-full object-cover transition group-hover:scale-105"/><span className={`absolute right-1.5 top-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-bold text-white shadow ${item.kind === "map" ? "bg-indigo-600" : "bg-teal-600"}`}>{distributionKindLabel[item.kind]}</span></button>)}</div>
+            {mark && <div className="mb-2.5 border-b border-slate-200 pb-2.5 dark:border-slate-700">
+              <div className="mb-1.5 flex items-center justify-between text-xs font-black text-rose-700 dark:text-rose-300"><span>موقع العقار على الخريطة</span>{remote && <button type="button" disabled={markBusy} onClick={() => void removeMark()} aria-label="مسح علامة موقع العقار" title="مسح العلامة" className="rounded-md p-1 text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"><X size={14}/></button>}</div>
+              <button type="button" onClick={() => setViewer(0)} aria-label="تكبير موقع العقار" className="group relative block aspect-[4/3] w-full overflow-hidden rounded-lg border-2 border-rose-400 bg-slate-100 dark:bg-slate-900"><img src={mark.image_data} alt={`موقع العقار ${property.code} على الخريطة`} className="h-full w-full object-cover transition group-hover:scale-105"/><span className="absolute right-1.5 top-1.5 rounded-md bg-rose-600 px-1.5 py-0.5 text-[11px] font-bold text-white shadow">البيت معلّم</span></button>
+            </div>}
+            {distributionMedia.length ? <div className="grid grid-cols-2 gap-2">{distributionMedia.map((item, index) => <button key={item.id} type="button" onClick={() => setViewer(offset + index)} aria-label={`تكبير ${distributionKindLabel[item.kind]} التوزيعة`} className="group relative aspect-square overflow-hidden rounded-lg border border-slate-300 bg-slate-100 dark:border-slate-700 dark:bg-slate-900"><img src={item.image_data} alt={`${distributionKindLabel[item.kind]} التوزيعة ${item.street}`} className="h-full w-full object-cover transition group-hover:scale-105"/><span className={`absolute right-1.5 top-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-bold text-white shadow ${item.kind === "map" ? "bg-indigo-600" : "bg-teal-600"}`}>{distributionKindLabel[item.kind]}</span></button>)}</div>
               : <div className="grid aspect-[2/1] place-items-center rounded-lg border border-dashed border-slate-300 px-3 text-center text-[13px] text-slate-400 dark:border-slate-700">مفيش صور للتوزيعة دي لسه.<br/>بتتضاف من الإعدادات ← صور وخرائط التوزيعات.</div>}
+            {distributionMedia.length > 0 && !mark && remote && <p className="mt-2 text-[11px] text-slate-500">افتح الخريطة ودوس «ارسم وعلّم البيت» عشان تحفظ مكان البيت في الملف ده.</p>}
           </div>
         </section>
         </div>
@@ -253,7 +279,7 @@ export function PropertyDetails({ property, favorite, remote, navigationIds = [p
 
       {navigationIds.length > 1 && <footer className="flex items-center justify-between gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-700"><div className="flex items-center gap-2"><button type="button" onClick={() => onNavigate?.(navigationIds[navigationIndex <= 0 ? navigationIds.length - 1 : navigationIndex - 1])} disabled={editing} aria-label="العقار السابق" title={navigationIndex <= 0 ? "روح لآخر عقار في النتائج" : "العقار السابق"} className="grid h-10 w-10 place-items-center rounded-xl border border-slate-300 text-slate-800 hover:bg-slate-100 disabled:opacity-30 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"><ChevronRight size={19}/></button>{onReverse && <button type="button" onClick={onReverse} disabled={editing} title="اعكس الترتيب وابدأ من الطرف التاني" className="flex h-10 items-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-3 text-[13px] font-bold text-teal-700 disabled:opacity-30 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-300"><ArrowDownUp size={15}/>{reversed ? "من الآخر للأول" : "من الأول للآخر"}</button>}</div><span className="text-[13px] text-slate-500">العقار {(navigationIndex + 1).toLocaleString("ar-KW")} من {navigationIds.length.toLocaleString("ar-KW")} في النتائج</span><button type="button" onClick={() => onNavigate?.(navigationIds[navigationIndex >= navigationIds.length - 1 ? 0 : navigationIndex + 1])} disabled={editing} aria-label="العقار التالي" title={navigationIndex >= navigationIds.length - 1 ? "ارجع لأول عقار في النتائج" : "العقار التالي"} className="grid h-10 w-10 place-items-center rounded-xl border border-slate-300 text-slate-800 hover:bg-slate-100 disabled:opacity-30 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"><ChevronLeft size={19}/></button></footer>}
 
-      {viewer !== null && gallery[viewer] && <ImageViewer images={gallery} index={viewer} onIndex={setViewer} onClose={() => setViewer(null)}/>}
+      {viewer !== null && gallery[viewer] && <ImageViewer images={gallery} index={viewer} onIndex={setViewer} onClose={() => setViewer(null)} onSaveEdit={saveMark} editLabel="ارسم وعلّم البيت" saveLabel="حفظ في ملف العقار"/>}
 
       <div className="print-sheet hidden" dir="rtl"><header className="mb-8 flex items-center justify-between border-b-2 border-slate-800 pb-5"><img src={company?.logo_url || "/brand/albatoul-logo.png"} alt="شعار الشركة" className="h-20 max-w-40 object-contain"/><div><h1 className="text-2xl font-black">{company?.name_ar || "ملف العقار"}</h1>{company?.name_en && <div className="mt-1 text-sm" dir="ltr">{company.name_en}</div>}<p className="mt-2 text-[13px]">{[company?.phone && `هاتف: ${company.phone}`, company?.fax && `فاكس: ${company.fax}`, company?.address].filter(Boolean).join(" · ")}</p></div><div className="text-left text-sm"><b>{property.code}</b><div className="mt-1">{dateFormat.format(new Date(property.date))}</div></div></header><h2 className="mb-4 text-xl font-bold">{property.type} · {property.offer}</h2><div className="grid grid-cols-3 gap-4 text-sm"><PrintField label="اسم العميل" value={property.client}/><PrintField label="رقم التليفون" value={phones[0] ?? "—"}/><PrintField label="رقم ٢" value={phones[1] ?? "—"}/><PrintField label="نوع الموقع" value={property.locationType || "—"}/><PrintField label="نوع العرض" value={property.offer}/><PrintField label="المنطقة" value={property.area}/><PrintField label="القطاع" value={property.sector || "—"}/><PrintField label="القطعة" value={property.block || "—"}/><PrintField label="التوزيعة" value={property.street || "—"}/><PrintField label="القسيمة" value={property.plot || "—"}/><PrintField label="المساحة" value={`${property.size} م²`}/><PrintField label="السعر" value={property.price === null ? "مخفي" : `${property.price.toLocaleString("en-KW")} د.ك`}/><PrintField label="الحالة" value={statusLabel(property.status)}/></div>{comments.length > 0 && <table className="mt-6 w-full border text-right text-[13px]"><thead><tr><th className="border p-2">اسم المسوق</th><th className="border p-2">التاريخ</th><th className="border p-2">التعليق</th></tr></thead><tbody>{comments.slice(0, 20).map(comment => <tr key={comment.id}><td className="border p-2">{comment.authorName}</td><td className="border p-2">{dateFormat.format(new Date(comment.createdAt))}</td><td className="border p-2">{comment.body}</td></tr>)}</tbody></table>}<footer className="mt-12 border-t pt-3 text-center text-xs text-slate-500">نسخة مطبوعة من نظام إدارة العقارات</footer></div>
     </motion.section>
